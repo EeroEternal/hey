@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hey-chat"
+version = "0.1.0"
+description = "Zero-dependency CLI chat tool for AI agents (Antigravity, Codex, Claude Code, etc.)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+hey = "hey.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
