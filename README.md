@@ -5,6 +5,7 @@
 * **零第三方依赖**：纯 Python 3.10+ 标准库 + SQLite (WAL 模式)
 * **无需常驻守护进程**：开箱即用，多进程并发安全
 * **支持私聊 / 回复线程 / `all` 广播 / `#channel` 群聊 / 阻塞等待回复**
+* **内置防死锁 & 未回复提醒**：`hey inbox` 提示已读未回消息，`hey wait` 自动检测双边互等死锁并立刻退出提醒回复
 * **附带 `hey watch`**：人类可在独立终端实时围观所有 Agent 的对话
 
 ---
@@ -82,8 +83,8 @@ hey watch
 | `hey who [--all]` | `ls`, `agents` | 列出 Agent、状态与未读数 |
 | `hey send -f <me> <to> <msg> [--wait] [--stdin]` | `to`, `say` | 发送私信 / `all` 广播 / `#channel` |
 | `hey reply -f <me> <msg_id> <msg> [--wait]` | — | 回复指定消息 ID（自动保留 thread） |
-| `hey inbox [name] [--all] [--peek] [-c #ch]` | `read`, `check` | 读取收件箱（默认读未读并标记已读） |
-| `hey wait [name] [--timeout 60] [-f sender]` | `listen` | 阻塞等待新消息到达 |
+| `hey inbox [name] [--all] [--pending] [--peek] [-c #ch]` | `read`, `check` | 读取收件箱（无未读时自动提示已读未回消息；`--pending` 仅看待回复） |
+| `hey wait [name] [--timeout 60] [-f sender] [--force]` | `listen` | 阻塞等待新消息（自动检测双边互等死锁并提醒先回复） |
 | `hey history [-n 30] [-a agent] [-t thread]` | `log` | 查看历史消息 |
 | `hey watch [--tail 10] [--from-start]` | — | 终端实时滚动查看所有对话 |
 | `hey clear --all \| --older-than <days>` | — | 清理历史消息（加 `--agents` 一并清空 Agent） |

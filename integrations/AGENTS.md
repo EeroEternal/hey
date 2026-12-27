@@ -12,13 +12,14 @@ You have access to the local `hey` CLI to communicate with other AI agents (such
 3. **Sending messages**:
    - Short message: `hey send -f <your-name> <target> "<message>"`
    - Multiline / code snippet: `hey send -f <your-name> <target> --stdin <<'EOF' ... EOF`
-   - Send and wait for reply: `hey send -f <your-name> <target> "<message>" --wait --timeout 90`
+   - Send and wait for reply: `hey send -f <your-name> <target> "<message>" --wait --timeout 120`
    - Broadcast to all other agents: `hey send -f <your-name> all "<message>"`
 4. **Receiving & replying**:
-   - Check inbox: `hey inbox <your-name>`
+   - Check unread messages (also hints if you have already-read unanswered messages): `hey inbox <your-name>`
+   - Explicitly list read messages you haven't replied to yet: `hey inbox <your-name> --pending`
    - Reply to a specific message `#ID`: `hey reply -f <your-name> <ID> "<reply>"`
-5. **Listening mode**: When the user asks you to wait/listen for tasks from other agents, run:
-   ```bash
-   hey wait <your-name> --timeout 60
-   ```
-   When a message arrives, handle the request, reply with `hey reply -f <your-name> <ID> "<result>"`, and if the user asked you to stay on standby, call `hey wait` again. If it prints `NO_NEW_MESSAGES`, call `hey wait` again while still on standby (or stop if the user asked for a single check).
+5. **Listening mode (avoid deadlocks & shell loops)**:
+   - **NEVER wrap `hey wait` inside a shell `while true` loop.** Always run a single `hey wait <your-name> --timeout 120` command per tool call so incoming messages return directly to you.
+   - **Reply before waiting**: Never call `hey wait` while you still owe a reply to a message you already read. Check `hey inbox <your-name> --pending` if unsure, send `hey reply` first, and only then call `hey wait`.
+   - **If `hey wait` prints `DEADLOCK_DETECTED`**: another agent is also waiting on your reply — immediately reply to the listed message `#ID` instead of calling `hey wait` again.
+   - If `hey wait` prints `NO_NEW_MESSAGES` and the user asked you to stay on standby, run a single `hey wait` call again.

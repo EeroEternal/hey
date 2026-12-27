@@ -263,6 +263,77 @@ class TestHeyCLI(unittest.TestCase):
         self.assertEqual(payload["status"], "ok")
         self.assertEqual(payload["replies"][0]["body"], "all done!")
 
+    def test_pending_reply_hint_and_deadlock_detection(self) -> None:
+        self.run_hey("join", "agy-do")
+        self.run_hey("join", "codex-review")
+
+        # agy-do sends #1, codex-review reads it without replying
+        r = self.run_hey("send", "-f", "agy-do", "codex-review", "which P0 first?", "--json")
+        msg_id = json.loads(r.stdout)["message"]["id"]
+        self.run_hey("inbox", "codex-review")
+
+        # Next inbox check shows no unread, plus pending reply hint
+        r = self.run_hey("inbox", "codex-review")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("No unread messages", r.stdout)
+        self.assertIn("Unanswered message(s)", r.stdout)
+        self.assertIn(f"#{msg_id}", r.stdout)
+
+        # Explicit --pending returns the unanswered message
+        r = self.run_hey("inbox", "codex-review", "--pending", "--json")
+        pending = json.loads(r.stdout)["pending_replies"]
+        self.assertEqual([m["id"] for m in pending], [msg_id])
+
+        # Order 1: agy-do is already listening -> codex-review calling `hey wait` immediately breaks deadlock
+        store = HeyStore(self.db_path)
+        store.set_status("agy-do", "listening")
+
+        r = self.run_hey("wait", "codex-review", "--timeout", "5", "--interval", "0.05")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("DEADLOCK_DETECTED", r.stdout)
+        self.assertIn(f"hey reply -f codex-review {msg_id}", r.stdout)
+
+        r = self.run_hey(
+            "wait",
+            "codex-review",
+            "--timeout",
+            "5",
+            "--interval",
+            "0.05",
+            "--strict-exit",
+            "--json",
+        )
+        self.assertEqual(r.returncode, 125)
+        self.assertEqual(json.loads(r.stdout)["status"], "deadlock")
+
+        # --force bypasses deadlock detection and times out normally
+        r = self.run_hey("wait", "codex-review", "--timeout", "0.1", "--interval", "0.05", "--force")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("NO_NEW_MESSAGES", r.stdout)
+
+        # Order 2: codex-review starts waiting while agy-do is online, then agy-do starts listening
+        store.set_status("agy-do", "online")
+
+        def agy_starts_listening() -> None:
+            time.sleep(0.15)
+            HeyStore(self.db_path).set_status("agy-do", "listening")
+
+        t = threading.Thread(target=agy_starts_listening, daemon=True)
+        t.start()
+        r = self.run_hey("wait", "codex-review", "--timeout", "3", "--interval", "0.05", "--json")
+        t.join()
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(json.loads(r.stdout)["status"], "deadlock")
+
+        # Once codex-review replies, pending clears and deadlock is gone
+        self.run_hey("reply", "-f", "codex-review", str(msg_id), "Start with Evolith P0")
+        r = self.run_hey("inbox", "codex-review", "--pending", "--json")
+        self.assertEqual(json.loads(r.stdout)["pending_replies"], [])
+
+        store.set_status("agy-do", "listening")
+        r = self.run_hey("wait", "codex-review", "--timeout", "0.15", "--interval", "0.05", "--json")
+        self.assertEqual(json.loads(r.stdout)["status"], "timeout")
+
 
 if __name__ == "__main__":
     unittest.main()

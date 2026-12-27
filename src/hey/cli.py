@@ -201,6 +201,28 @@ def _cmd_reply(store: HeyStore, args: argparse.Namespace) -> int:
 
 def _cmd_inbox(store: HeyStore, args: argparse.Namespace) -> int:
     name = _resolve_agent(args.name, purpose="agent")
+    if args.pending:
+        pending = store.pending_replies(name, from_agent=args.sender, limit=args.limit)
+        if args.json:
+            print(
+                format_json(
+                    {
+                        "status": "ok",
+                        "agent": name,
+                        "pending_replies": [m.to_dict() for m in pending],
+                    }
+                )
+            )
+        else:
+            if not pending:
+                print(f"No pending replies for '{name}'.")
+            else:
+                print(f"Read message(s) awaiting reply from '{name}':")
+                print(format_messages(pending))
+                last_id = pending[-1].id
+                print(f"Tip: reply with `hey reply -f {name} {last_id} \"<message>\"`")
+        return 0
+
     messages = store.read_inbox(
         name,
         unread_only=not args.all,
@@ -210,12 +232,28 @@ def _cmd_inbox(store: HeyStore, args: argparse.Namespace) -> int:
         mark_read=not args.peek,
         limit=args.limit,
     )
+    pending: list[Message] = []
+    if not messages and not args.all and not args.channel:
+        pending = store.pending_replies(name, from_agent=args.sender, limit=3)
+
     if args.json:
-        print(format_json({"status": "ok", "agent": name, "messages": [m.to_dict() for m in messages]}))
+        payload: dict[str, object] = {
+            "status": "ok",
+            "agent": name,
+            "messages": [m.to_dict() for m in messages],
+        }
+        if not args.all and not args.channel:
+            payload["pending_replies"] = [m.to_dict() for m in pending]
+        print(format_json(payload))
     else:
         if not messages:
             label = "messages" if args.all else "unread messages"
             print(f"No {label} for '{name}'.")
+            if pending:
+                print("Unanswered message(s) you already read (reply if still pending):")
+                print(format_messages(pending))
+                last_id = pending[-1].id
+                print(f"Tip: reply with `hey reply -f {name} {last_id} \"<message>\"`")
         else:
             print(format_messages(messages))
     return 0
@@ -223,7 +261,7 @@ def _cmd_inbox(store: HeyStore, args: argparse.Namespace) -> int:
 
 def _cmd_wait(store: HeyStore, args: argparse.Namespace) -> int:
     name = _resolve_agent(args.name, purpose="agent")
-    messages = store.wait_for_messages(
+    result = store.wait_for_messages_ex(
         name,
         timeout=args.timeout,
         interval=args.interval,
@@ -231,27 +269,41 @@ def _cmd_wait(store: HeyStore, args: argparse.Namespace) -> int:
         thread_id=args.thread,
         channel=args.channel,
         mark_read=not args.peek,
+        check_deadlock=not args.force,
     )
     if args.json:
-        print(
-            format_json(
-                {
-                    "status": "ok" if messages else "timeout",
-                    "agent": name,
-                    "messages": [m.to_dict() for m in messages],
-                }
-            )
-        )
+        payload: dict[str, object] = {
+            "status": result.status,
+            "agent": name,
+            "messages": [m.to_dict() for m in result.messages],
+        }
+        if result.pending_replies:
+            payload["pending_replies"] = [m.to_dict() for m in result.pending_replies]
+        print(format_json(payload))
     else:
-        if messages:
-            print(format_messages(messages))
+        if result.status == "ok":
+            print(format_messages(result.messages))
+        elif result.status == "deadlock":
+            peers = ", ".join(sorted({m.sender for m in result.pending_replies}))
+            last_id = result.pending_replies[-1].id
+            print(
+                f"DEADLOCK_DETECTED: {peers} is also listening and waiting on your reply!\n"
+                "Unanswered message(s) you already read:"
+            )
+            print(format_messages(result.pending_replies))
+            print(
+                f"Reply first with `hey reply -f {name} {last_id} \"<message>\"`, "
+                "or pass `--force` to wait anyway."
+            )
         else:
             print(
                 f"NO_NEW_MESSAGES (timeout after {args.timeout:g}s for '{name}'). "
-                "Call `hey wait` again if still listening."
+                "Run a single `hey wait` again if still on standby (do not use `while true`)."
             )
-    if not messages and args.strict_exit:
+    if result.status == "timeout" and args.strict_exit:
         return 124
+    if result.status == "deadlock" and args.strict_exit:
+        return 125
     return 0
 
 
@@ -469,6 +521,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_inbox.add_argument("name", nargs="?", default=None, help="Agent name (or $HEY_AGENT)")
     p_inbox.add_argument("--all", action="store_true", help="Include already-read messages")
+    p_inbox.add_argument("--pending", action="store_true", help="Show read messages with no reply yet")
     p_inbox.add_argument("-f", "--from", dest="sender", default=None, help="Filter by sender")
     p_inbox.add_argument("-t", "--thread", default=None, help="Filter by thread ID")
     p_inbox.add_argument("-c", "--channel", default=None, help="Read from a '#channel' instead of DM inbox")
@@ -490,7 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_wait.add_argument("-t", "--thread", default=None, help="Only wake on messages in thread")
     p_wait.add_argument("-c", "--channel", default=None, help="Listen on a '#channel'")
     p_wait.add_argument("--peek", action="store_true", help="Do not mark messages as read")
-    p_wait.add_argument("--strict-exit", action="store_true", help="Exit 124 on timeout")
+    p_wait.add_argument("--force", action="store_true", help="Wait even if a listening peer is awaiting your reply")
+    p_wait.add_argument("--strict-exit", action="store_true", help="Exit 124 on timeout, 125 on deadlock")
     p_wait.set_defaults(func=_cmd_wait)
 
     # history / log

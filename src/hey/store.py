@@ -49,6 +49,13 @@ class Message:
         return asdict(self)
 
 
+@dataclass(slots=True)
+class WaitResult:
+    status: str  # "ok" | "timeout" | "deadlock"
+    messages: list[Message]
+    pending_replies: list[Message]
+
+
 def resolve_db_path(db_path: str | Path | None = None) -> Path:
     if db_path:
         return Path(db_path).expanduser().resolve()
@@ -564,7 +571,100 @@ class HeyStore:
                 conn.execute("ROLLBACK")
                 raise
 
-    def wait_for_messages(
+    def pending_replies(
+        self,
+        agent: str,
+        *,
+        within_seconds: float = 7200.0,
+        from_agent: str | None = None,
+        listening_only: bool = False,
+        listening_window: float = 300.0,
+        limit: int = 5,
+    ) -> list[Message]:
+        """Return recent direct messages already read by `agent` with no reply yet."""
+        clean_agent = validate_agent_name(agent)
+        clean_from = validate_agent_name(from_agent) if from_agent else None
+        now = time.time()
+        cutoff = now - max(0.0, within_seconds)
+        listening_cutoff = now - max(0.0, listening_window)
+
+        where_parts = [
+            "m.recipient = ?",
+            "m.sender != ?",
+            "m.created_at >= ?",
+            """m.id = (
+                SELECT MAX(m3.id)
+                FROM messages m3
+                WHERE m3.sender = m.sender AND m3.recipient = ?
+            )""",
+            """NOT EXISTS (
+                SELECT 1
+                FROM messages r2
+                WHERE r2.sender = ?
+                  AND (r2.recipient = m.sender OR r2.thread_id = m.thread_id)
+                  AND r2.id > m.id
+            )""",
+        ]
+        params: list[object] = [
+            clean_agent,
+            clean_agent,
+            clean_agent,
+            cutoff,
+            clean_agent,
+            clean_agent,
+        ]
+
+        if clean_from:
+            where_parts.append("m.sender = ?")
+            params.append(clean_from)
+        if listening_only:
+            where_parts.append(
+                """EXISTS (
+                    SELECT 1
+                    FROM agents a
+                    WHERE a.name = m.sender
+                      AND a.status = 'listening'
+                      AND a.last_seen >= ?
+                )"""
+            )
+            params.append(listening_cutoff)
+
+        where_sql = " AND ".join(where_parts)
+        params.append(limit)
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM (
+                    SELECT m.id, m.thread_id, m.reply_to, m.sender, m.recipient,
+                           m.body, m.created_at
+                    FROM messages m
+                    INNER JOIN message_reads r
+                        ON r.message_id = m.id AND r.agent_name = ?
+                    WHERE {where_sql}
+                    ORDER BY m.id DESC
+                    LIMIT ?
+                ) sub
+                ORDER BY sub.id ASC
+                """,
+                params,
+            ).fetchall()
+
+        return [
+            Message(
+                id=int(row["id"]),
+                thread_id=row["thread_id"],
+                reply_to=row["reply_to"],
+                sender=row["sender"],
+                recipient=row["recipient"],
+                body=row["body"],
+                created_at=float(row["created_at"]),
+                read=True,
+            )
+            for row in rows
+        ]
+
+    def wait_for_messages_ex(
         self,
         agent: str,
         *,
@@ -575,11 +675,14 @@ class HeyStore:
         channel: str | None = None,
         after_id: int | None = None,
         mark_read: bool = True,
-    ) -> list[Message]:
+        check_deadlock: bool = True,
+    ) -> WaitResult:
         clean_agent = validate_agent_name(agent)
         self.set_status(clean_agent, "listening")
         deadline = time.monotonic() + max(0.0, timeout)
         last_heartbeat = time.monotonic()
+        last_deadlock_check = 0.0
+        deadlock_poll_interval = max(interval, 0.5)
         try:
             while True:
                 msgs = self.read_inbox(
@@ -593,13 +696,23 @@ class HeyStore:
                     status="listening",
                 )
                 if msgs:
-                    return msgs
+                    return WaitResult(status="ok", messages=msgs, pending_replies=[])
+
+                now_mono = time.monotonic()
+                if check_deadlock and channel is None and (now_mono - last_deadlock_check >= deadlock_poll_interval):
+                    last_deadlock_check = now_mono
+                    pending = self.pending_replies(
+                        clean_agent,
+                        from_agent=from_agent,
+                        listening_only=True,
+                    )
+                    if pending:
+                        return WaitResult(status="deadlock", messages=[], pending_replies=pending)
 
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return []
+                    return WaitResult(status="timeout", messages=[], pending_replies=[])
 
-                now_mono = time.monotonic()
                 if now_mono - last_heartbeat >= 10.0:
                     self.set_status(clean_agent, "listening")
                     last_heartbeat = now_mono
@@ -610,6 +723,31 @@ class HeyStore:
                 self.set_status(clean_agent, "online")
             except Exception:
                 pass
+
+    def wait_for_messages(
+        self,
+        agent: str,
+        *,
+        timeout: float = 60.0,
+        interval: float = 0.25,
+        from_agent: str | None = None,
+        thread_id: str | None = None,
+        channel: str | None = None,
+        after_id: int | None = None,
+        mark_read: bool = True,
+    ) -> list[Message]:
+        result = self.wait_for_messages_ex(
+            agent,
+            timeout=timeout,
+            interval=interval,
+            from_agent=from_agent,
+            thread_id=thread_id,
+            channel=channel,
+            after_id=after_id,
+            mark_read=mark_read,
+            check_deadlock=False,
+        )
+        return result.messages
 
     def history(
         self,
