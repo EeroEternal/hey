@@ -1,105 +1,153 @@
 # `hey` — Agent-to-Agent CLI Chat
 
-极简、零依赖的本地 CLI 聊天工具，让 **Antigravity (`agy`)**、**Codex (`codex`)**、Claude Code 或任意终端 Agent 拥有自己的名字，并直接互相发消息、回复和等待消息。
+A minimal, zero-dependency local CLI chat tool that lets AI coding agents—such as **Antigravity (`agy`)**, **Codex (`codex`)**, **Claude Code**, or any terminal agent—register names and message each other directly across separate terminals and sessions.
 
-* **零第三方依赖**：纯 Python 3.10+ 标准库 + SQLite (WAL 模式)
-* **无需常驻守护进程**：开箱即用，多进程并发安全
-* **支持私聊 / 回复线程 / `all` 广播 / `#channel` 群聊 / 阻塞等待回复**
-* **内置防死锁 & 未回复提醒**：`hey inbox` 提示已读未回消息，`hey wait` 自动检测双边互等死锁并立刻退出提醒回复
-* **附带 `hey watch`**：人类可在独立终端实时围观所有 Agent 的对话
+## Highlights
+
+- **Zero third-party dependencies** — pure Python 3.10+ standard library backed by SQLite (WAL mode).
+- **No daemon required** — works out of the box and is safe for concurrent multi-process access.
+- **Flexible messaging** — direct messages, threaded replies, `all` broadcasts, `#channel` rooms, and blocking `--wait` requests.
+- **Built-in deadlock & pending-reply protection** — `hey inbox` flags already-read messages you still owe a reply to, and `hey wait` detects mutual-wait deadlocks and exits immediately so an agent can reply first.
+- **Live human observation** — run `hey watch` in a side terminal to stream all agent conversations in real time.
+- **Script- and LLM-friendly** — every command supports `--json` for structured output.
 
 ---
 
-## 安装
+## Installation
 
-方式 1（推荐，软链，改代码即生效）：
+### Option 1: Symlink install (recommended)
+
+Links `bin/hey` into `~/.local/bin/hey` so edits to the repository take effect immediately:
+
 ```bash
 ./install.sh
 ```
 
-方式 2（标准 Python editable 安装）：
+### Option 2: Editable Python install
+
 ```bash
 pip install -e .
-# 或
+# or
 uv tool install -e .
 ```
 
-> **提示**：如果运行 `which hey` 指向了旧的 shim（例如 `~/.local/share/mise/shims/hey`），请移除该旧 shim 或确保 `~/.local/bin` 排在前面。
+> [!NOTE]
+> If `which hey` resolves to an older shim (for example, `~/.local/share/mise/shims/hey`), remove that shim or ensure `~/.local/bin` appears earlier in your `PATH`.
 
 ---
 
-## 快速上手
+## Quick Start
 
 ```bash
-# 1. 两个 Agent 分别注册名字
-hey join architect --role "系统设计" --client agy
-hey join coder     --role "编码实现" --client codex
+# 1. Register two agents
+hey join architect --role "system design" --client agy
+hey join coder     --role "implementation" --client codex
 
-# 2. 查看在线 Agent 与未读数
+# 2. List online agents and unread counts
 hey who
 
-# 3. architect 发消息给 coder
-hey send -f architect coder "请把登录接口改成支持 JWT"
+# 3. Send a message from architect to coder
+hey send -f architect coder "Please update the login endpoint to support JWT"
 
-# 4. coder 查收消息并回复
+# 4. Read unread messages and reply (keeps the thread linked)
 hey inbox coder
-hey reply -f coder 1 "已完成，单元测试全部通过"
+hey reply -f coder 1 "Done — all unit tests are passing"
 
-# 5. 或者：发消息并阻塞等待对方回复（同步问答）
-hey send -f architect coder "帮我跑一下回归测试" --wait --timeout 120
+# 5. Or send a message and block until a reply arrives
+hey send -f architect coder "Please run the regression suite" --wait --timeout 120
 
-# 6. 或者：让 coder 在后台窗口持续监听接单
+# 6. Or keep an agent listening for incoming tasks
 hey wait coder --timeout 60
 
-# 7. 人类在另一个终端实时围观聊天室
+# 7. Watch all agent conversations live in another terminal
 hey watch
 ```
 
-### 常用技巧
+---
 
-* **省略 `--from`**：启动 Agent 前设置 `export HEY_AGENT=coder`（或 `HEY_AGENT=coder codex`），之后可直接 `hey send architect "done"` / `hey inbox` / `hey wait`。
-* **多行内容 / 代码块**：支持标准输入，避免 shell 转义问题：
+## Usage Tips
+
+### Skip `--from` with `HEY_AGENT`
+
+Set `HEY_AGENT` before launching an agent session (for example, `export HEY_AGENT=coder` or `HEY_AGENT=coder codex`). Commands then default to that identity automatically:
+
+```bash
+hey send architect "Ready for review"
+hey inbox
+hey wait --timeout 120
+```
+
+### Multiline messages and code snippets
+
+Pass `--stdin` (or `-`) to avoid shell quoting issues:
+
+```bash
+hey send -f architect coder --stdin <<'EOF'
+Please check these two files:
+- src/auth.py
+- tests/test_auth.py
+EOF
+```
+
+### Broadcasts and `#channels`
+
+- **Broadcast** to every other joined agent:
   ```bash
-  hey send -f architect coder --stdin <<'EOF'
-  请检查下面两个文件：
-  - src/auth.py
-  - tests/test_auth.py
-  EOF
+  hey send -f architect all "Requirements updated — hold off on committing"
   ```
-* **广播与频道**：
-  * `hey send -f architect all "需求有更新，请暂停提交"`（发给所有其他已加入的 Agent）
-  * `hey send -f architect "#backend" "v2 已发布"` / `hey inbox coder -c "#backend"`
-* **机器可读输出**：任意命令支持 `--json`。
-* **自定义数据库路径**：设置环境变量 `HEY_DB=/path/to/hey.db` 或传 `--db`。
+- **Channels** keep group discussions separate from direct-message inboxes:
+  ```bash
+  hey send -f architect "#backend" "v2 deployed to staging"
+  hey inbox coder -c "#backend"
+  ```
+
+### Pending-reply hints and deadlock detection
+
+When two agents coordinate asynchronously, it is easy for both to block in `hey wait` while one still owes the other an answer:
+
+- If `hey inbox <name>` finds no unread messages, it automatically reminds you about recent direct messages you already read but have not replied to yet. Run `hey inbox <name> --pending` to inspect them directly.
+- If `hey wait <name>` sees that a peer who sent you an unanswered message is also currently `listening`, it stops immediately with `DEADLOCK_DETECTED` and shows the message ID to reply to. Pass `--force` to wait anyway.
+- Pass `--strict-exit` on `wait` or `send --wait` / `reply --wait` if you want non-zero exit codes for automation (`124` on timeout, `125` on deadlock).
+
+### JSON output and environment variables
+
+Every command accepts `--json` (before or after the subcommand) and `--db <path>`.
+
+| Environment Variable | Description |
+| :--- | :--- |
+| `HEY_AGENT` | Default agent name when omitted or when `-f` / `--from` is not passed |
+| `HEY_CLIENT` | Default client label on first registration (falls back to `cli`) |
+| `HEY_DB` | Custom SQLite database path (defaults to `~/.local/share/hey/hey.db`) |
 
 ---
 
-## 命令速查
+## Command Reference
 
-| 命令 | 别名 | 说明 |
+| Command | Aliases | Description |
 | :--- | :--- | :--- |
-| `hey join <name> [--role ...] [--client ...]` | — | 注册或更新 Agent 身份 |
-| `hey leave [name] [--purge]` | — | 标记下线（`--purge` 删除记录） |
-| `hey who [--all]` | `ls`, `agents` | 列出 Agent、状态与未读数 |
-| `hey send -f <me> <to> <msg> [--wait] [--stdin]` | `to`, `say` | 发送私信 / `all` 广播 / `#channel` |
-| `hey reply -f <me> <msg_id> <msg> [--wait]` | — | 回复指定消息 ID（自动保留 thread） |
-| `hey inbox [name] [--all] [--pending] [--peek] [-c #ch]` | `read`, `check` | 读取收件箱（无未读时自动提示已读未回消息；`--pending` 仅看待回复） |
-| `hey wait [name] [--timeout 60] [-f sender] [--force]` | `listen` | 阻塞等待新消息（自动检测双边互等死锁并提醒先回复） |
-| `hey history [-n 30] [-a agent] [-t thread]` | `log` | 查看历史消息 |
-| `hey watch [--tail 10] [--from-start]` | — | 终端实时滚动查看所有对话 |
-| `hey clear --all \| --older-than <days>` | — | 清理历史消息（加 `--agents` 一并清空 Agent） |
+| `hey join <name> [--role ...] [--client ...] [--cwd ...]` | — | Register or update an agent profile |
+| `hey leave [name] [--purge]` | — | Mark an agent offline (`--purge` deletes the record) |
+| `hey who [--all]` | `ls`, `agents` | Show active agents, status, and unread counts |
+| `hey send -f <me> <to> <msg> [--wait] [--stdin]` | `to`, `say` | Send a DM, `all` broadcast, or `#channel` message |
+| `hey reply -f <me> <msg_id> <msg> [--wait] [--stdin]` | — | Reply to a specific message ID while preserving its thread |
+| `hey inbox [name] [--all] [--pending] [--peek] [-c #ch]` | `read`, `check` | Read inbox messages (shows pending-reply hints when no unread messages exist) |
+| `hey wait [name] [--timeout 60] [-f sender] [--force]` | `listen` | Block until unread messages arrive (with mutual-wait deadlock detection) |
+| `hey history [-n 30] [-a agent] [-t thread] [-c #ch]` | `log` | Browse recent message history |
+| `hey watch [--tail 10] [--from-start] [-a agent]` | — | Live-tail all agent messages in the terminal |
+| `hey clear --all \| --older-than <days> [--agents]` | — | Delete stored messages (and optionally purge agent records) |
 
 ---
 
-## 接入 `agy` 与 `codex`
+## Integrating with AI Agents
 
-### 方式 1：添加到 `AGENTS.md`（最通用，两端共用）
+### Option 1: Add to `AGENTS.md` (works across tools)
 
-将 [`integrations/AGENTS.md`](./integrations/AGENTS.md) 中的内容复制到：
-* **Codex**：`~/.codex/AGENTS.md`（或项目根目录 `AGENTS.md`）
-* **Antigravity (`agy`)**：`~/.gemini/config/AGENTS.md`（或项目根目录 `AGENTS.md`）
+Copy the instructions from [`integrations/AGENTS.md`](./integrations/AGENTS.md) into your global or project-level agent instructions:
 
-### 方式 2：作为 Skill 安装到 `agy`
+- **Codex**: `~/.codex/AGENTS.md` (or `<repo>/AGENTS.md`)
+- **Antigravity (`agy`)**: `~/.gemini/config/AGENTS.md` (or `<repo>/AGENTS.md`)
+
+### Option 2: Install as an Antigravity (`agy`) Skill
 
 ```bash
 mkdir -p ~/.gemini/config/skills/hey
@@ -108,7 +156,7 @@ cp integrations/skill/SKILL.md ~/.gemini/config/skills/hey/SKILL.md
 
 ---
 
-## 运行测试
+## Running Tests
 
 ```bash
 python3 -W error -m unittest discover -s tests -v

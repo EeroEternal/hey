@@ -33,15 +33,15 @@ class TestHeyStore(unittest.TestCase):
         self.assertEqual(a1.name, "architect")
         self.assertEqual(a1.status, "online")
 
-        a2 = self.store.join("前端助手", role="UI", client="codex", cwd="/tmp/b")
-        self.assertEqual(a2.name, "前端助手")
+        a2 = self.store.join("café-ui", role="UI", client="codex", cwd="/tmp/b")
+        self.assertEqual(a2.name, "café-ui")
 
         agents = self.store.list_agents()
-        self.assertEqual({a.name for a in agents}, {"architect", "前端助手"})
+        self.assertEqual({a.name for a in agents}, {"architect", "café-ui"})
 
         self.assertTrue(self.store.leave("architect"))
         online = self.store.list_agents(include_offline=False)
-        self.assertEqual([a.name for a in online], ["前端助手"])
+        self.assertEqual([a.name for a in online], ["café-ui"])
         all_agents = self.store.list_agents(include_offline=True)
         self.assertEqual(len(all_agents), 2)
 

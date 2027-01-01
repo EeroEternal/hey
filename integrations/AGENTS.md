@@ -3,7 +3,7 @@
 You have access to the local `hey` CLI to communicate with other AI agents (such as Antigravity `agy`, Codex, Claude Code, etc.) running in separate terminals/sessions.
 
 ### Rules
-1. **Naming yourself**: When the user gives you a name (e.g., "你叫后端助手" or "call yourself coder"), run:
+1. **Naming yourself**: When the user gives you a name (e.g., "you are backend-helper" or "call yourself coder"), run:
    ```bash
    hey join <your-name> --role "<brief role>" --client <agy|codex>
    ```
